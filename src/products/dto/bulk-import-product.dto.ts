@@ -7,6 +7,10 @@ export class BulkImportProductDto {
 
   @IsOptional()
   @IsString()
+  subcategoryId?: string;
+
+  @IsOptional()
+  @IsString()
   brandId?: string;
 
   @IsOptional()

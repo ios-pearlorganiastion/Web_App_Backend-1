@@ -111,10 +111,29 @@ model Category {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  products Product[]
+  products      Product[]
+  subcategories Subcategory[]
 
   @@index([isActive])
   @@map("categories")
+}
+
+model Subcategory {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  imageUrl    String?
+  isActive    Boolean  @default(true)
+  categoryId  String
+  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  products    Product[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([isActive])
+  @@map("subcategories")
 }
 
 model Brand {
@@ -140,8 +159,9 @@ model Product {
   slug        String  @unique
   description String?
 
-  brandId    String?
-  categoryId String
+  brandId       String?
+  categoryId    String
+  subcategoryId String?
 
   imageUrl  String?
   images    String[] @default([])
@@ -149,14 +169,15 @@ model Product {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  brand    Brand?           @relation(fields: [brandId], references: [id])
-  category Category         @relation(fields: [categoryId], references: [id])
-  variants ProductVariant[]
+  brand       Brand?           @relation(fields: [brandId], references: [id])
+  category    Category         @relation(fields: [categoryId], references: [id])
+  subcategory Subcategory?    @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
+  variants    ProductVariant[]
 
   @@index([categoryId])
+  @@index([subcategoryId])
   @@index([brandId])
   @@index([isActive])
-  @@index([name])
   @@map("products")
 }
 

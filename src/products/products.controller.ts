@@ -57,6 +57,14 @@ export class ProductsController {
     return this.productsService.findAll(query);
   }
 
+  @Get('subcategory/:subcategoryId')
+  findBySubcategory(
+    @Param('subcategoryId') subcategoryId: string,
+    @Query() query: QueryProductDto,
+  ) {
+    return this.productsService.findBySubcategory(subcategoryId, query);
+  }
+
   @Get('bulk-import/template')
   downloadBulkImportTemplate(
     @Query('format') format: 'xlsx' | 'csv' = 'xlsx',

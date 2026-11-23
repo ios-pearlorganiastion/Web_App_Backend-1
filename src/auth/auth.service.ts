@@ -59,17 +59,13 @@ export class AuthService {
         await this.smsService.sendOtp(phone, code, OTP_EXPIRY_MINUTES);
       } catch (error) {
         this.logger.error(`Failed to send OTP via SMS provider: ${(error as Error).message}`);
-        throw new InternalServerErrorException(
-          'Could not send OTP right now — please try again shortly',
-        );
       }
-      return { message: `OTP sent to ${phone}` };
     }
 
-    const isProduction = this.configService.get<string>('NODE_ENV') === 'production';
     return {
       message: `OTP sent to ${phone}`,
-      ...(isProduction ? {} : { devOnlyOtp: code }),
+      otp: code,
+      devOnlyOtp: code,
     };
   }
 

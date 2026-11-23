@@ -17,7 +17,7 @@ import { BulkImportResult, BulkImportRowError } from './dto/bulk-import-product.
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '../inventory/inventory.constants';
 import { getBaseUrl, getFullImageUrl, PRODUCT_UPLOAD_DIR } from '../uploads/uploads.config';
 
-const PRODUCT_INCLUDE = { brand: true, category: true, variants: true } as const;
+const PRODUCT_INCLUDE = { brand: true, category: true, subcategory: true, variants: true } as const;
 
 export function formatImageUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -167,6 +167,7 @@ export class ProductsService {
           description: dto.description,
           brandId: dto.brandId,
           categoryId: dto.categoryId,
+          subcategoryId: dto.subcategoryId,
           imageUrl: productImageUrl,
           images: productImages,
           isActive: dto.isActive,
@@ -215,6 +216,7 @@ export class ProductsService {
         ],
       }),
       ...(query.categoryId && { categoryId: query.categoryId }),
+      ...(query.subcategoryId && { subcategoryId: query.subcategoryId }),
       ...(query.brandId && { brandId: query.brandId }),
     };
 
@@ -255,6 +257,20 @@ export class ProductsService {
     return this.findAll({
       ...query,
       categoryId,
+    });
+  }
+
+  async findBySubcategory(subcategoryId: string, query: QueryProductDto = {}): Promise<PaginatedResult<unknown>> {
+    const subcategory = await this.prisma.subcategory.findUnique({
+      where: { id: subcategoryId },
+    });
+    if (!subcategory) {
+      throw new NotFoundException(`Subcategory with ID '${subcategoryId}' not found`);
+    }
+
+    return this.findAll({
+      ...query,
+      subcategoryId,
     });
   }
 
@@ -388,6 +404,7 @@ export class ProductsService {
           description: dto.description,
           brandId: dto.brandId,
           categoryId: dto.categoryId,
+          subcategoryId: dto.subcategoryId,
           imageUrl: dto.imageUrl,
           images: dto.images,
           isActive: dto.isActive,

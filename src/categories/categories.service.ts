@@ -32,11 +32,37 @@ export class CategoriesService {
   }
 
   findAll() {
-    return this.prisma.category.findMany({ orderBy: { name: 'asc' } });
+    return this.prisma.category.findMany({
+      orderBy: { name: 'asc' },
+      include: {
+        subcategories: {
+          where: { isActive: true },
+          orderBy: { name: 'asc' },
+        },
+        _count: {
+          select: { products: true, subcategories: true },
+        },
+      },
+    });
   }
 
   async findOne(id: string) {
-    const category = await this.prisma.category.findUnique({ where: { id } });
+    const category = await this.prisma.category.findUnique({
+      where: { id },
+      include: {
+        subcategories: {
+          orderBy: { name: 'asc' },
+          include: {
+            _count: {
+              select: { products: true },
+            },
+          },
+        },
+        _count: {
+          select: { products: true },
+        },
+      },
+    });
     if (!category) {
       throw new NotFoundException('Category not found');
     }

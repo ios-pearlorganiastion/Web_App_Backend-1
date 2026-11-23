@@ -40,6 +40,10 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsString()
+  subcategoryId?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2048)
   imageUrl?: string;
 

@@ -22,6 +22,10 @@ export class QueryProductDto extends PaginationQueryDto {
 
   @IsOptional()
   @IsString()
+  subcategoryId?: string;
+
+  @IsOptional()
+  @IsString()
   brandId?: string;
 
   @IsOptional()

@@ -14,6 +14,7 @@ import { PaymentsModule } from './payments/payments.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { StaffModule } from './staff/staff.module';
 import { AffiliatesModule } from './affiliates/affiliates.module';
+import { SubcategoriesModule } from './subcategories/subcategories.module';
 import { AppController } from './app.controller';
 
 @Module({      
@@ -26,6 +27,7 @@ import { AppController } from './app.controller';
     CustomersModule,
     AffiliatesModule,
     CategoriesModule,
+    SubcategoriesModule,
     BrandsModule,
     ProductsModule,
     InventoryModule,

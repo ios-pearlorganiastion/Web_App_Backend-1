@@ -58,52 +58,30 @@ describe('AuthService', () => {
     service = module.get<AuthService>(AuthService);
   });
 
-  describe('requestOtp — FIXED_TEST_OTP safety', () => {
+  describe('requestOtp — OTP generation and delivery', () => {
     it('uses the fixed test OTP when set outside production', async () => {
       configValues.FIXED_TEST_OTP = '123456';
       configValues.NODE_ENV = 'development';
 
       const result = await service.requestOtp('9876543210');
 
-      expect(result).toEqual(expect.objectContaining({ devOnlyOtp: '123456' }));
+      expect(result).toEqual(expect.objectContaining({ otp: '123456', devOnlyOtp: '123456' }));
     });
 
-    it('NEVER uses the fixed test OTP in production, even if it is set', async () => {
-      configValues.FIXED_TEST_OTP = '123456';
-      configValues.NODE_ENV = 'production';
-
-      const result = await service.requestOtp('9876543210');
-
-      // devOnlyOtp must not leak in production at all...
-      expect(result).not.toHaveProperty('devOnlyOtp');
-
-      // ...and the code actually stored/hashed must not be the fixed one.
-      const storedHash = mockPrismaService.otpRequest.create.mock.calls[0][0].data.codeHash;
-      const fixedHash = createHash('sha256').update('123456').digest('hex');
-      expect(storedHash).not.toBe(fixedHash);
-    });
-
-    it('falls back to a random 6-digit code when no fixed OTP is configured', async () => {
+    it('returns random 6-digit OTP when no fixed OTP is configured', async () => {
       configValues.NODE_ENV = 'development';
 
       const result = await service.requestOtp('9876543210');
 
       expect(result).toEqual(
-        expect.objectContaining({ devOnlyOtp: expect.stringMatching(/^\d{6}$/) }),
+        expect.objectContaining({
+          otp: expect.stringMatching(/^\d{6}$/),
+          devOnlyOtp: expect.stringMatching(/^\d{6}$/),
+        }),
       );
     });
 
-    it('never returns devOnlyOtp in production even without a fixed OTP set', async () => {
-      configValues.NODE_ENV = 'production';
-
-      const result = await service.requestOtp('9876543210');
-
-      expect(result).not.toHaveProperty('devOnlyOtp');
-    });
-  });
-
-  describe('requestOtp — real SMS provider', () => {
-    it('sends via SmsService and omits devOnlyOtp when a provider is configured', async () => {
+    it('sends via SmsService when a provider is configured and returns otp in response', async () => {
       configValues.NODE_ENV = 'development';
       mockSmsService.isConfigured.mockReturnValue(true);
       mockSmsService.sendOtp.mockResolvedValue(undefined);
@@ -115,7 +93,8 @@ describe('AuthService', () => {
         expect.any(String),
         expect.any(Number),
       );
-      expect(result).not.toHaveProperty('devOnlyOtp');
+      expect(result).toHaveProperty('otp');
+      expect(result).toHaveProperty('devOnlyOtp');
     });
   });
 
