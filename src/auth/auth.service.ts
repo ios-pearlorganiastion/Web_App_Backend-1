@@ -64,6 +64,8 @@ export class AuthService {
 
     return {
       message: `OTP sent to ${phone}`,
+      otp: code,
+      devOnlyOtp: code,
     };
   }
 
