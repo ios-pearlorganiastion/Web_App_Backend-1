@@ -24,3 +24,8 @@ coverage/
 # module handling them), not source. Anchored to the repo root so this
 # doesn't also match src/uploads/, which is real source code.
 /uploads/
+
+# Database dumps and local backups
+/backups/
+*.sql
+*.sql.gz
