@@ -2,7 +2,6 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InventoryTransactionType, Prisma, UnitOfMeasure } from '@prisma/client';
 import { Request } from 'express';
 import { existsSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
 import * as xlsx from 'xlsx';
 import { PrismaService } from '../database/prisma.service';
 import { slugify } from '../common/utils/slugify';
@@ -15,7 +14,8 @@ import { CreateProductVariantDto } from './dto/create-product-variant.dto';
 import { UpdateProductVariantDto } from './dto/update-product-variant.dto';
 import { BulkImportResult, BulkImportRowError } from './dto/bulk-import-product.dto';
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '../inventory/inventory.constants';
-import { getBaseUrl, getFullImageUrl, PRODUCT_UPLOAD_DIR } from '../uploads/uploads.config';
+import { getBaseUrl, getFullImageUrl } from '../uploads/uploads.config';
+import { deleteLocalProductImages, resolveImageUpdate } from './product-image.helper';
 
 const PRODUCT_INCLUDE = { brand: true, category: true, subcategory: true, variants: true } as const;
 
@@ -364,38 +364,16 @@ export class ProductsService {
     files?: Express.Multer.File[],
     req?: Request,
   ) {
-    const currentProduct = await this.findOne(id);
-
-    if (files && files.length > 0) {
-      // Clean up old local images from disk when replacing with new images
-      const allOldImages = [
-        ...(currentProduct.imageUrl ? [currentProduct.imageUrl] : []),
-        ...(Array.isArray(currentProduct.images) ? currentProduct.images : []),
-      ];
-      for (const oldUrl of allOldImages) {
-        if (typeof oldUrl === 'string' && oldUrl.includes('/uploads/products/')) {
-          const oldFilename = oldUrl.split('/uploads/products/')[1];
-          if (oldFilename) {
-            const oldFilePath = join(PRODUCT_UPLOAD_DIR, oldFilename);
-            if (existsSync(oldFilePath)) {
-              try {
-                unlinkSync(oldFilePath);
-              } catch {
-                // ignore cleanup error
-              }
-            }
-          }
-        }
-      }
-
-      const uploadedUrls = files.map((f) => getFullImageUrl(f.filename, req));
-      dto.images = uploadedUrls;
-      dto.imageUrl = uploadedUrls[0];
-    } else if (dto.imageUrl && (!dto.images || dto.images.length === 0)) {
-      dto.images = [dto.imageUrl];
-    }
-
     try {
+      const currentProduct = await this.findOne(id);
+      const imageUpdate = resolveImageUpdate({
+        currentImageUrl: currentProduct.imageUrl,
+        currentImages: currentProduct.images,
+        dto,
+        files,
+        req,
+      });
+
       const updated = await this.prisma.product.update({
         where: { id },
         data: {
@@ -405,14 +383,17 @@ export class ProductsService {
           brandId: dto.brandId,
           categoryId: dto.categoryId,
           subcategoryId: dto.subcategoryId,
-          imageUrl: dto.imageUrl,
-          images: dto.images,
+          imageUrl: imageUpdate.imageUrl,
+          images: imageUpdate.images,
           isActive: dto.isActive,
         },
         include: PRODUCT_INCLUDE,
       });
+
+      deleteLocalProductImages(imageUpdate.staleLocalUrls);
       return this.formatProduct(updated);
     } catch (error) {
+      this.cleanupUploadedFiles(files);
       handlePrismaError(error, 'Product');
     }
   }
@@ -598,42 +579,21 @@ export class ProductsService {
     files?: Express.Multer.File[],
     req?: Request,
   ) {
-    const variant = await this.findVariantOrThrow(productId, variantId);
-
-    const mrp = dto.mrp ?? Number(variant.mrp);
-    const sellingPrice = dto.sellingPrice ?? Number(variant.sellingPrice);
-    this.assertSellingPriceValid(mrp, sellingPrice);
-
-    if (files && files.length > 0) {
-      // Clean up old local variant images from disk when replacing
-      const allOldImages = [
-        ...(variant.imageUrl ? [variant.imageUrl] : []),
-        ...(Array.isArray(variant.images) ? variant.images : []),
-      ];
-      for (const oldUrl of allOldImages) {
-        if (typeof oldUrl === 'string' && oldUrl.includes('/uploads/products/')) {
-          const oldFilename = oldUrl.split('/uploads/products/')[1];
-          if (oldFilename) {
-            const oldFilePath = join(PRODUCT_UPLOAD_DIR, oldFilename);
-            if (existsSync(oldFilePath)) {
-              try {
-                unlinkSync(oldFilePath);
-              } catch {
-                // ignore cleanup error
-              }
-            }
-          }
-        }
-      }
-
-      const uploadedUrls = files.map((f) => getFullImageUrl(f.filename, req));
-      dto.images = uploadedUrls;
-      dto.imageUrl = uploadedUrls[0];
-    } else if (dto.imageUrl && (!dto.images || dto.images.length === 0)) {
-      dto.images = [dto.imageUrl];
-    }
-
     try {
+      const variant = await this.findVariantOrThrow(productId, variantId);
+
+      const mrp = dto.mrp ?? Number(variant.mrp);
+      const sellingPrice = dto.sellingPrice ?? Number(variant.sellingPrice);
+      this.assertSellingPriceValid(mrp, sellingPrice);
+
+      const imageUpdate = resolveImageUpdate({
+        currentImageUrl: variant.imageUrl,
+        currentImages: variant.images,
+        dto,
+        files,
+        req,
+      });
+
       const updated = await this.prisma.productVariant.update({
         where: { id: variantId },
         data: {
@@ -642,13 +602,16 @@ export class ProductsService {
           sellingPrice: dto.sellingPrice,
           unit: dto.unit,
           weight: dto.weight,
-          imageUrl: dto.imageUrl,
-          images: dto.images,
+          imageUrl: imageUpdate.imageUrl,
+          images: imageUpdate.images,
           isActive: dto.isActive,
         },
       });
+
+      deleteLocalProductImages(imageUpdate.staleLocalUrls);
       return this.formatProduct(updated);
     } catch (error) {
+      this.cleanupUploadedFiles(files);
       handlePrismaError(error, 'Product variant');
     }
   }

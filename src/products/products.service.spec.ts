@@ -1,7 +1,17 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, ValidationPipe } from '@nestjs/common';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
 import { ProductsService } from './products.service';
 import { PrismaService } from '../database/prisma.service';
+import { UpdateProductDto } from './dto/update-product.dto';
+import { PRODUCT_UPLOAD_DIR } from '../uploads/uploads.config';
+
+jest.mock('node:fs', () => ({
+  ...jest.requireActual('node:fs'),
+  existsSync: jest.fn(),
+  unlinkSync: jest.fn(),
+}));
 
 /**
  * A fake stand-in for PrismaService. Unit tests should not hit a real
@@ -46,6 +56,7 @@ describe('ProductsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    (fs.existsSync as jest.Mock).mockReturnValue(true);
     // attachAvailability's two batch queries — most tests don't care about
     // stock, so default them to "nothing found" unless a test overrides.
     mockPrismaService.inventory.findMany.mockResolvedValue([]);
@@ -385,6 +396,279 @@ describe('ProductsService', () => {
     });
   });
 
+  describe('update', () => {
+    const baseUrl = 'https://api.cdshoppinghub.com';
+    const existingProduct = {
+      id: 'prod_1',
+      name: 'Tata Sugar',
+      imageUrl: `${baseUrl}/uploads/products/img0.jpg`,
+      images: [
+        `${baseUrl}/uploads/products/img0.jpg`,
+        `${baseUrl}/uploads/products/img1.jpg`,
+        `${baseUrl}/uploads/products/img2.jpg`,
+      ],
+      variants: [],
+    };
+
+    it('updates only the targeted image by fieldname index and leaves other images unchanged', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      const files = [{ fieldname: 'images[1]', filename: 'new-img1.jpg', path: '/tmp/new-img1.jpg' }] as any;
+      const result = await service.update('prod_1', {} as UpdateProductDto, files);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/img0.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/img0.jpg'),
+              expect.stringContaining('/uploads/products/new-img1.jpg'),
+              expect.stringContaining('/uploads/products/img2.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(result.images).toHaveLength(3);
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img1.jpg'));
+    });
+
+    it('updates only the targeted image by replaceImageIndexes and syncs imageUrl when index 0 is replaced', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      const files = [{ fieldname: 'images', filename: 'new-img0.jpg', path: '/tmp/new-img0.jpg' }] as any;
+      await service.update('prod_1', { replaceImageIndexes: [0] } as UpdateProductDto, files);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/new-img0.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/new-img0.jpg'),
+              expect.stringContaining('/uploads/products/img1.jpg'),
+              expect.stringContaining('/uploads/products/img2.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img0.jpg'));
+    });
+
+    it('updates only the targeted image by replaceImageUrls regardless of host difference', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      const files = [{ fieldname: 'file', filename: 'new-img2.jpg', path: '/tmp/new-img2.jpg' }] as any;
+      await service.update(
+        'prod_1',
+        { replaceImageUrls: ['http://localhost:3001/uploads/products/img2.jpg'] } as UpdateProductDto,
+        files,
+      );
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/img0.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/img0.jpg'),
+              expect.stringContaining('/uploads/products/img1.jpg'),
+              expect.stringContaining('/uploads/products/new-img2.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img2.jpg'));
+    });
+
+    it('appends newly uploaded images when no target index, url, or replace flag is given', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      const files = [{ fieldname: 'images', filename: 'img3.jpg', path: '/tmp/img3.jpg' }] as any;
+      await service.update('prod_1', {} as UpdateProductDto, files);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/img0.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/img0.jpg'),
+              expect.stringContaining('/uploads/products/img1.jpg'),
+              expect.stringContaining('/uploads/products/img2.jpg'),
+              expect.stringContaining('/uploads/products/img3.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).not.toHaveBeenCalled();
+    });
+
+    it('replaces all images when imageUpdateMode is replace (or replaceAllImages is true)', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      const files = [
+        { fieldname: 'images', filename: 'fresh0.jpg', path: '/tmp/fresh0.jpg' },
+        { fieldname: 'images', filename: 'fresh1.jpg', path: '/tmp/fresh1.jpg' },
+      ] as any;
+      await service.update('prod_1', { imageUpdateMode: 'replace' } as UpdateProductDto, files);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/fresh0.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/fresh0.jpg'),
+              expect.stringContaining('/uploads/products/fresh1.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(3);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img0.jpg'));
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img1.jpg'));
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img2.jpg'));
+    });
+
+    it('removes specific images via removeImages and falls back imageUrl if primary was removed', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      await service.update('prod_1', {
+        removeImages: ['/uploads/products/img0.jpg'],
+      } as UpdateProductDto);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/img1.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/img1.jpg'),
+              expect.stringContaining('/uploads/products/img2.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img0.jpg'));
+    });
+
+    it('preserves gallery images when only dto.imageUrl is updated to an existing gallery image', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      await service.update('prod_1', {
+        imageUrl: `${baseUrl}/uploads/products/img2.jpg`,
+      } as UpdateProductDto);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: `${baseUrl}/uploads/products/img2.jpg`,
+            images: [
+              expect.stringContaining('/uploads/products/img0.jpg'),
+              expect.stringContaining('/uploads/products/img1.jpg'),
+              expect.stringContaining('/uploads/products/img2.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).not.toHaveBeenCalled();
+    });
+
+    it('ignores blank imageUrl form fields and cleans up superseded files on duplicate slot uploads', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      mockPrismaService.product.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...existingProduct, ...data, variants: [] }),
+      );
+
+      const files = [
+        { fieldname: 'images[1]', filename: 'temp-img1.jpg', path: '/tmp/temp-img1.jpg' },
+        { fieldname: 'images[1]', filename: 'final-img1.jpg', path: '/tmp/final-img1.jpg' },
+      ] as any;
+      await service.update('prod_1', { imageUrl: '' } as UpdateProductDto, files);
+
+      expect(mockPrismaService.product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: expect.stringContaining('/uploads/products/img0.jpg'),
+            images: [
+              expect.stringContaining('/uploads/products/img0.jpg'),
+              expect.stringContaining('/uploads/products/final-img1.jpg'),
+              expect.stringContaining('/uploads/products/img2.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(2);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'img1.jpg'));
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'temp-img1.jpg'));
+    });
+
+    it('cleans up newly uploaded files and does not delete existing files when target URL is missing', async () => {
+      mockPrismaService.product.findUnique.mockResolvedValue(existingProduct);
+      const files = [{ fieldname: 'images', filename: 'new.jpg', path: '/tmp/new.jpg' }] as any;
+
+      await expect(
+        service.update(
+          'prod_1',
+          { replaceImageUrls: ['https://example.com/non-existent.jpg'] } as UpdateProductDto,
+          files,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockPrismaService.product.update).not.toHaveBeenCalled();
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+      expect(fs.unlinkSync).toHaveBeenCalledWith('/tmp/new.jpg');
+    });
+
+    it('validates multipart image-update fields through Nest ValidationPipe without stripping them', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      const transformed = await pipe.transform(
+        {
+          replaceImageIndexes: '[1]',
+          removeImages: '["/uploads/products/img2.jpg"]',
+          replaceAllImages: 'false',
+          imageUpdateMode: 'patch',
+          images: '',
+        },
+        { type: 'body', metatype: UpdateProductDto },
+      );
+
+      expect(transformed).toMatchObject({
+        replaceImageIndexes: [1],
+        removeImages: ['/uploads/products/img2.jpg'],
+        replaceAllImages: false,
+        imageUpdateMode: 'patch',
+        images: undefined,
+      });
+    });
+  });
+
   describe('updateVariant', () => {
     it('rejects an update that would push sellingPrice above the existing mrp', async () => {
       mockPrismaService.productVariant.findFirst.mockResolvedValue({
@@ -398,6 +682,40 @@ describe('ProductsService', () => {
         service.updateVariant('prod_1', 'var_1', { sellingPrice: 999 } as any),
       ).rejects.toThrow(BadRequestException);
       expect(mockPrismaService.productVariant.update).not.toHaveBeenCalled();
+    });
+
+    it('updates only the targeted variant image slot and preserves remaining images', async () => {
+      mockPrismaService.productVariant.findFirst.mockResolvedValue({
+        id: 'var_1',
+        productId: 'prod_1',
+        mrp: 55,
+        sellingPrice: 52,
+        imageUrl: 'https://api.cdshoppinghub.com/uploads/products/v0.jpg',
+        images: [
+          'https://api.cdshoppinghub.com/uploads/products/v0.jpg',
+          'https://api.cdshoppinghub.com/uploads/products/v1.jpg',
+        ],
+      });
+      mockPrismaService.productVariant.update.mockImplementation(({ data }) =>
+        Promise.resolve({ id: 'var_1', productId: 'prod_1', ...data }),
+      );
+
+      const files = [{ fieldname: 'images[1]', filename: 'v1-new.jpg', path: '/tmp/v1-new.jpg' }] as any;
+      await service.updateVariant('prod_1', 'var_1', {} as any, files);
+
+      expect(mockPrismaService.productVariant.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            imageUrl: 'https://api.cdshoppinghub.com/uploads/products/v0.jpg',
+            images: [
+              'https://api.cdshoppinghub.com/uploads/products/v0.jpg',
+              expect.stringContaining('/uploads/products/v1-new.jpg'),
+            ],
+          }),
+        }),
+      );
+      expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+      expect(fs.unlinkSync).toHaveBeenCalledWith(join(PRODUCT_UPLOAD_DIR, 'v1.jpg'));
     });
   });
 

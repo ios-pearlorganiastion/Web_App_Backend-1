@@ -12,6 +12,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { UnitOfMeasure } from '@prisma/client';
+import { parseStringArrayField } from './image-update-options.dto';
 
 /** One purchasable pack size of a product — e.g. "Tata Sugar, 1kg". */
 export class CreateProductVariantDto {
@@ -48,17 +49,7 @@ export class CreateProductVariantDto {
   imageUrl?: string;
 
   @IsOptional()
-  @Transform(({ value }) => {
-    if (typeof value === 'string') {
-      try {
-        const parsed = JSON.parse(value);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        return [value];
-      }
-    }
-    return value;
-  })
+  @Transform(({ value }) => parseStringArrayField(value))
   @IsArray()
   @IsString({ each: true })
   images?: string[];
